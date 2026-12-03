@@ -28,6 +28,10 @@ gnosis install
                       4. GitHub Copilot key   → key, or reuse the IDE's Copilot sign-in / device flow, healthcheck
 ```
 
+`gnosis install` sets up the machine; it writes nothing into a project. The next step is
+`gnosis instrument <project>` (or opening the project in the Air plugin), which chooses what each
+project gets: see [Getting started](getting-started.md).
+
 ## Selection
 
 `--only NAME` (repeatable) runs just the named steps/components, always in the canonical order
@@ -261,6 +265,9 @@ exactly one of:
     `sandbox_exclusions`, `gitignore` (`null` outside a git work tree — not applicable, never
     "missing") and `watcher` (live per-scope record). `instrumented` keeps the historic meaning
     (the search skill, as `instrument --check`); an unreadable folder is `{project, error}`.
+    Each row also names the project's recorded `modules`, the default modules it lacks
+    (`available_modules`) and the one command that adds them (`available_command`), and whether
+    its files are behind the installed gnosis (`stale`).
 - `components.call-graph.flows_wiring` — `{wired, skill, claude_md}`: the plugin's code-flows skill
   and its managed CLAUDE.md block, each found at `project` or `user` scope (Claude Code loads
   both). `flows_skill_installed` now means the skill at EITHER scope — it checked the project

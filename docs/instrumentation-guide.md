@@ -7,8 +7,9 @@ a folder with the Air extension active. This page lists every change either one 
 it lands, which agents read it, and why it is there. It is written for the person whose
 machine and repository are being instrumented.
 
-Companion pages: [install-flow.md](install-flow.md) covers the sign-in and component install, and
-`gnosis instrument --help` lists every flag (the full per-scope reference is gnosis-instrument.md).
+Companion pages: [Getting started](getting-started.md) helps you choose between the plugin, the
+terminal and both; [install-flow.md](install-flow.md) covers the sign-in and component install, and
+`gnosis instrument --help` lists every flag.
 
 ## The short version
 
@@ -18,8 +19,13 @@ Companion pages: [install-flow.md](install-flow.md) covers the sign-in and compo
 - **Agents get one instruction**: look the task up in the knowledge base before grepping. The
   rest of the files teach them how, let it run without permission prompts, and keep the
   knowledge base current.
-- **Air adds its worktree workflow**: a tool, a skill, three hooks and a block of text that
-  tell the agent which isolation scope a session runs in.
+- **Air adds its worktree workflow**: a tool, a skill and four hooks that tell the agent which
+  isolation scope a session runs in. They act only in Air's own chats: a `claude` you start in a
+  terminal in the same folder works exactly as before, unless you set the project up for all
+  sessions (see "Plugin chats only, or all sessions" below).
+- **Opening a folder in Air gives terminal sessions the knowledge part only.** The agent tools for
+  terminal sessions (the `agents` module) are installed only when you run `gnosis instrument`
+  yourself.
 - **Removal is complete and symmetric**, except for two shared items noted at the end.
 
 ## 1. Opening a folder in Air
@@ -47,7 +53,10 @@ would advertise commands whose backends were not on disk yet.
 
 For every folder in the window, Air runs `gnosis instrument <folder>`. Section 2 lists what that
 writes. This is what starts the watcher and keeps the knowledge base current, so it runs
-regardless of the "Instrumentation Scope" setting.
+regardless of the "Instrumentation Scope" setting. It refreshes the modules the project already
+has and never adds one: the `agents` module (gnosis's own agent tools for terminal sessions) is
+never installed by Air, only by `gnosis instrument <folder> --modules agents`, and
+`gnosis instrument <folder> --status` lists it as available until you do.
 
 ### Every activation: Air's own agent wiring
 
@@ -63,19 +72,60 @@ reference it by this path.
 rule: create a worktree before the first edit of a coding task, work inside it, join an existing
 one when asked.
 
-**Three hooks.** Scripts in `.claude/hooks/air-worktree-*.sh`, registered in
-`.claude/settings.local.json` (or `~/.claude/settings.json` at user level):
+**Four hooks.** Scripts in `.claude/hooks/air-worktree-*.sh`, registered in
+`.claude/settings.local.json` (or `~/.claude/settings.json` at user level). Each one first checks
+whether it applies to the session (next section) and otherwise exits at once with no output:
 
 | Hook | Runs | Does |
 |---|---|---|
+| SessionStart | when a session starts, resumes, is cleared or compacted | Hands an Air chat the "Worktrees and isolation scope" rules (the text of `.claude/hooks/air-worktree-rules.md`, written next to the hooks). Silent in a project set up for all sessions, where `CLAUDE.local.md` carries the same text. |
 | UserPromptSubmit | every prompt | In a session an Air chat started, tells the agent its isolation scope (worktree, current branch, or agent decides) and lists the worktrees it holds. This is the "Isolation scope for this session" line at the top of each turn. In a session Air did not start, such as Claude Code in a terminal, it says nothing unless that session created a worktree on request. |
 | PreToolUse | before a shell command or an edit | Records a pending link when the agent creates, joins or adopts a worktree, so the conversation is linked even if the tool's output is cut short. In a session Air started under worktree isolation, denies an edit to the main checkout until the session has a worktree for that repository. A session Air did not start is never denied and never addressed. Fails open whenever it cannot be sure the rule applies. |
 | PostToolUse | after a shell command | Reads the create or join result, records the worktree in the session's state and writes the link the Sessions panel shows. Never blocks. It acts only on a command whose command word is the tool itself; a grep or a commit message that merely mentions "create" no longer triggers it. |
 
-**A "Worktrees and isolation scope" block** in `CLAUDE.local.md` (marked
-`<!-- BEGIN AIR worktrees -->`), explaining the three scopes in prose for agents, including
-what to do when the session already runs inside a worktree another tool made: register it
-with `air-worktree adopt` rather than creating a second one.
+**The "Worktrees and isolation scope" rules**, explaining the three scopes in prose for agents,
+including what to do when the session already runs inside a worktree another tool made: register
+it with `air-worktree adopt` rather than creating a second one. Air's chats get them from the
+SessionStart hook (Claude Code) or with their first prompt (Cursor, Copilot and Codex chats run
+no project hooks, so the chat panel adds them, once per session and again after the agent
+restarts). Only a project set up for all sessions also carries them as a block in
+`CLAUDE.local.md` (marked `<!-- BEGIN AIR worktrees -->`), since every session reads that file.
+
+#### Plugin chats only, or all sessions
+
+Opening a project in Air changes nothing for the sessions you start yourself, apart from the
+knowledge base. The worktree hooks decide per session, cheapest test first:
+
+1. `AIR_HOST=plugin` in the environment: Air sets it for every Claude Code chat it runs.
+2. The marker `.claude/hooks/air-worktree-all-sessions` next to the hooks: the project is set up
+   for all sessions.
+3. Air's own record of the session (`~/.air/isolation/<session id>.json`).
+4. A walk up the hook's parent processes for the Claude Code ACP adapter Air runs its chats
+   through (for an Air build older than `AIR_HOST`), cached per session in `$TMPDIR`. On Windows,
+   Git Bash cannot see native parent processes, so this step finds nothing there and steps 1 and
+   3 decide.
+
+When none of these holds, the hook exits 0 and prints nothing. The cost per hook call is one
+environment check and one file check; a session without `AIR_HOST` adds one read of the hook
+payload and, once per session, a few `ps` calls.
+
+To have the worktree workflow in **every** session of a project, terminal sessions included, run
+from a terminal:
+
+```bash
+gnosis instrument <project> --modules worktree-groups
+```
+
+That writes the marker and the `CLAUDE.local.md` block. A session Air did not start then follows
+the project's default isolation scope: under "Worktree isolation" its edits to the main checkout
+are denied until it creates or joins a worktree. To go back to Air chats only, delete
+`.claude/hooks/air-worktree-all-sessions`; the hooks follow at once, and the next kit refresh
+moves the block out of `CLAUDE.local.md`. Air's own install never writes or deletes the marker,
+so it never changes the mode you chose. Removing the worktree wiring deletes it.
+
+Projects set up before this change (kit version 12) are upgraded on the next activation: the
+hooks are replaced, the block leaves `CLAUDE.local.md` (only the text between its markers; the
+rest of the file stays), and a terminal session there is no longer addressed.
 
 **Cursor worktrees** (setting "Cursor worktrees" in the Settings tab, `air.worktrees.cursor`,
 default auto). Cursor runs its agents in worktrees of its own, under `~/.cursor/worktrees`,
@@ -89,7 +139,10 @@ worktrees for this repository, or the Cursor CLI is installed) it writes:
 
 The copy in `~/.cursor` is the one that reaches sessions inside a Cursor worktree, since the
 project copy does not exist there. The hook does nothing in a main checkout or in a repository
-Air does not instrument. A `worktrees.json` or `hooks.json` your team committed, or one you
+Air does not instrument. Air's own Cursor chats (Cursor's `agent acp`) run no hooks, so this hook
+only ever runs in Cursor sessions you start yourself: it registers the worktree and gives the
+worktree instructions only in a project set up for all sessions, and elsewhere only carries the
+main checkout's `CLAUDE.local.md` (the knowledge prompt). A `worktrees.json` or `hooks.json` your team committed, or one you
 wrote yourself, is never modified; Air logs the line to add instead. Setting the option to
 "Off" removes everything Air wrote here.
 
@@ -120,6 +173,24 @@ Reviews, diagrams and change models are written there, per branch, often several
 
 Run by Air for every open folder, or by you. Default scope is the project; `--user` writes the
 equivalent into `~/.claude`, `~/.codex` and `~/.copilot` for every repository.
+
+### Modules
+
+What a run writes depends on the project's **modules**. Each one installs, is recorded per project
+and is removed on its own (`--modules X --remove`).
+
+| Module | Writes | Installed by |
+|---|---|---|
+| `knowledge` | everything from "The knowledge prompt" to "The watcher" below | Air and a bare `gnosis instrument` |
+| `optimizations` | nothing at first; the directions you later apply from an optimization | Air and a bare `gnosis instrument` |
+| `shared-kb` | nothing in the project; sharing is configured per machine | Air and a bare `gnosis instrument` |
+| `agents` | "The agent tools" below | only you: a bare `gnosis instrument`, or `--modules agents`. Never Air, never an automatic refresh |
+| `worktree-groups` | the worktree tool, skill, hooks and rules ("Plugin chats only, or all sessions" above) | only when named: `--modules worktree-groups` |
+
+A bare run you start installs the project's recorded modules plus the defaults (`knowledge`,
+`optimizations`, `shared-kb`, `agents`) you have not removed. Air's runs and the watch daemon's
+post-upgrade refresh act on the recorded modules only. `gnosis instrument <folder> --status` lists
+the modules a project has, the ones available, and the command that adds them.
 
 ### The knowledge prompt
 
@@ -176,8 +247,29 @@ the model pin, because it read the pinned model name literally and failed on eve
 
 ### The `/new-task` command
 
-`.claude/commands/new-task.md`. Typing `/new-task` makes the agent emit a hand-off that Air turns
-into a new tracked task, with the files, line numbers and findings the next agent needs.
+`.claude/commands/new-task.md`, written only with the agent tools (the `agents` module) and only
+for Claude Code. Typing `/new-task <what to do>` in a terminal session makes the agent start a new
+tracked task with the `start_task` tool, handing it the files, line numbers and findings the next
+agent needs. A knowledge-only setup (what the Air plugin installs) writes no command: in the
+plugin's own chats `/new-task` works without a file, because the plugin expands it itself.
+
+### The agent tools (`agents` module)
+
+Lets a terminal session start tasks, message them, queue requests and stop or resume them, with the
+same tools the Air plugin's chats have. All of it is project scope, git-excluded, and registered
+only for the agent CLIs present on the machine:
+
+| CLI | Writes |
+|---|---|
+| Claude Code | the `air` tool server in Claude Code's local scope for this project (`~/.claude.json`, nothing in the repository), four hook scripts in `.claude/hooks/air-agents-*.sh` registered in `.claude/settings.local.json`, and `/new-task` |
+| Cursor | `.cursor/mcp.json`, `.cursor/hooks.json` with `.cursor/hooks/air-agents-*`, and `.cursor/cli.json` |
+| GitHub Copilot CLI | `.github/mcp.json` (server `gnosis-air`), hooks in `.github/copilot/settings.local.json` and `.github/copilot/hooks/`, and `.github/instructions/gnosis-agents.instructions.md` |
+| Codex | a marked block in `.codex/config.toml` (server `gnosis-air`), `.codex/hooks.json` and `.codex/hooks/` |
+
+Copilot and Codex read these only once you trust the folder in that CLI. A config file your
+repository commits is never edited; that CLI is reported "not active". In the Air plugin's own
+chats the plugin's tools win and these stay silent. How to use them:
+[Agent tools in a terminal session](agent-tools-in-the-terminal.md).
 
 ### Settings entries
 
@@ -253,9 +345,11 @@ These are not part of activation or instrumentation, but they do write into the 
 
 | Command | Undoes |
 |---|---|
-| `gnosis instrument --remove` | the project-level files, the settings entries, the watcher |
+| `gnosis instrument --remove` | the project-level files, the settings entries, the watcher, and every module the project has |
+| `gnosis instrument <project> --modules agents --remove` | only the agent tools; later bare runs leave them off until you name `--modules agents` again |
 | `gnosis instrument --user --remove` | the user-level files, including the legacy `~/.claude/settings.local.json` older builds wrote |
-| Air: "Remove all agent instrumentation" | both of the above plus the worktree and code-flows wiring at both scopes, and the Cursor files in each project and in `~/.cursor` |
+| Air: "Remove all agent instrumentation" | both of the above (except the agent tools you installed yourself) plus the worktree and code-flows wiring at both scopes (the hooks, the rules file and the all-sessions marker included), and the Cursor files in each project and in `~/.cursor` |
+| `gnosis instrument <project> --modules worktree-groups --remove` | the worktree wiring gnosis installed: skill, hooks, rules file, all-sessions marker, registrations and the `CLAUDE.local.md` block |
 | Air: "Remove gnosis components" | the installed tools and credentials; data stays |
 | Air: "Delete local data" | the conversation store and caches |
 

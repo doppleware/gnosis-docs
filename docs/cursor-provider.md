@@ -57,7 +57,7 @@ check them with `agent models` (the install step warns when they are not listed)
 |---|---|
 | `CURSOR_AGENT_BIN` | Path to the `agent` binary (else PATH / `~/.local/bin`; older installs: `cursor-agent`). |
 | `CURSOR_MODEL` / `CURSOR_MAIN_MODEL` | Per-tier model ids. |
-| `GNOSIS_CURSOR_TIMEOUT_S` | Per-request timeout (default 600). |
+| `GNOSIS_CURSOR_TIMEOUT_S` | Per-request timeout (default 600). A timed-out run is retried `GNOSIS_LLM_MAX_RETRIES` times (default 2, `llm/timeouts.py`). |
 | `GNOSIS_CURSOR_WORKSPACE` | Use this directory as `--workspace` instead of an empty temp dir. |
 | `GNOSIS_CURSOR_PROMPT_VIA` | `argv`, `stdin` or `auto` (default) — how the prompt reaches the CLI. |
 
