@@ -17,6 +17,7 @@ account steps + `gnosis logout`), `src/commands/cli/install.py` (flags).
 gnosis install
  ├─ 1. sign-in      Log in to the JetBrains account, select the AI license / organization
  ├─ 2. jbcontext    (its login IS the gnosis JetBrains session — token_store.jetbrains_cli_env)
+ │     context      where code search computes embeddings: --context remote (default) | local
  │     chatter
  │     call-graph   (also ensures its daemon is running)
  │     status-ui    (only when named; macOS/Windows; not on PyPI yet)
@@ -28,17 +29,24 @@ gnosis install
                       4. GitHub Copilot key   → key, or reuse the IDE's Copilot sign-in / device flow, healthcheck
 ```
 
+`gnosis install` sets up the machine; it writes nothing into a project. The next step is
+`gnosis instrument <project>` (or opening the project in the Air plugin), which chooses what each
+project gets: see [Getting started](getting-started.md).
+
 ## Selection
 
 `--only NAME` (repeatable) runs just the named steps/components, always in the canonical order
-`sign-in → jbcontext → chatter → call-graph → status-ui → cursor-cli → llm`, whatever order the
+`sign-in → jbcontext → context → chatter → call-graph → status-ui → cursor-cli → llm`, whatever order the
 flags came in. Without `--only` the default set is everything except `status-ui` and `cursor-cli`.
 
 ## Flags
 
 | Flag | Step | Meaning |
 |---|---|---|
-| `--only sign-in\|jbcontext\|chatter\|call-graph\|status-ui\|cursor-cli\|llm` | — | Run only these (repeatable). |
+| `--only sign-in\|jbcontext\|context\|chatter\|call-graph\|status-ui\|cursor-cli\|llm` | — | Run only these (repeatable). |
+| `--context local\|remote` | context | Where semantic code search computes its embeddings (below). With `--only`, adds the `context` step. |
+| `--context-host NAME` | context | For hosts: an automatic call by NAME (`air-vscode-plugin`); `remote` then reverts only a switch NAME asked for. |
+| `--context-claim` | context | For hosts, one-time migration: count a switch to local made before gnosis kept the record as NAME's. |
 | `--update`, `--force` | components (+ cursor-cli via the llm step) | Upgrade installed ones / reinstall from scratch. |
 | `--status` | — | Read-only JSON, installs nothing; rejects every flag below. |
 | `--remove` | — | Tear-down (`setup/install_remove.py`): stops every watcher, clears every credential + the LLM choice (`logout --all` + `jbcontext logout`), uninstalls the components through their own channels in the order `llm → sign-in → cursor-cli (only when named) → status-ui → call-graph → chatter → jbcontext`. `--only` narrows it. A pinned call-graph binary, gnosis itself, settings pins and the data stay. Rejects every other flag. |
@@ -261,6 +269,9 @@ exactly one of:
     `sandbox_exclusions`, `gitignore` (`null` outside a git work tree — not applicable, never
     "missing") and `watcher` (live per-scope record). `instrumented` keeps the historic meaning
     (the search skill, as `instrument --check`); an unreadable folder is `{project, error}`.
+    Each row also names the project's recorded `modules`, the default modules it lacks
+    (`available_modules`) and the one command that adds them (`available_command`), and whether
+    its files are behind the installed gnosis (`stale`).
 - `components.call-graph.flows_wiring` — `{wired, skill, claude_md}`: the plugin's code-flows skill
   and its managed CLAUDE.md block, each found at `project` or `user` scope (Claude Code loads
   both). `flows_skill_installed` now means the skill at EITHER scope — it checked the project
@@ -365,6 +376,74 @@ JetBrains sign-in offer for code search is not made. Because `capabilities.CODE_
 `gnosis-research` and `gnosis-review`; the gate hooks are written with `GNOSIS_CODE_SEARCH=0`; and the
 jbcontext-only pack skills are skipped AND deleted if an earlier install left them. Re-run `gnosis instrument`
 after switching (the Air plugin does, through `air.jbcontext.enabled`).
+
+## The context step: where code search runs
+
+Code: `src/codeintel/local_inference.py` (runtime choice, plan, record, status),
+`src/setup/code_search_context.py` (the step), jbcontext calls through `codeintel/external.py`
+(`jbcontext_call` bounded, `jbcontext_stream` for the download).
+
+jbcontext computes code-search embeddings either on the Air Context server (`runtime.inference`
+`remote`, its default) or on this machine (`mlx` / `llamacpp`). It is ONE machine-wide jbcontext
+setting, so it reaches every jbcontext spawn: gnosis, the watch daemon, the plugin, and the agents'
+own `jbcontext search`. gnosis chooses the runtime itself: `mlx` on macOS with Apple silicon (also
+when Python runs under Rosetta; `sysctl.proc_translated`), `llamacpp` everywhere else. There is no
+runtime flag, because jbcontext supports nothing else.
+
+- **`--context local`**: download first (`jbcontext inference install --runtime R --yes`, streamed as
+  `[context]` progress lines, one per whole-percent change), THEN `jbcontext config set --global
+  runtime.inference R`. A cancelled (Ctrl-C, the host ending gnosis's process group, SIGTERM to gnosis)
+  or failed download leaves the setting where it was, so search keeps working; a re-run downloads only
+  what is still missing. Measured 2026-12-03 on Apple silicon (jbcontext 0.9.24): 1.7 GB (MLX sidecar
+  11 MB, EmbeddingGemma 2 430 MB, Qwen3 reranker 1.2 GB), 35-47 s. llama.cpp lists about 1 GB. Local
+  still needs the JetBrains sign-in: `index` and `search` answer "log in first" without one.
+- **`--context remote`**: `config set --global runtime.inference remote`, then `inference stop`.
+- **No `--context`**: a terminal is asked ONCE, and only when nothing was chosen through gnosis yet. The
+  default answer keeps the server, and the question names the download size jbcontext reports. Without
+  a terminal the step prints where code search runs now and changes nothing. `--only context` without
+  `--context` and without a terminal is an error. Nothing automatic ever switches a machine to local:
+  not the daemon, not `--update`, not a delegated host install.
+- **Who may revert.** `$GNOSIS_HOME/code_search_context.json` records `holders`: who asked for local.
+  `terminal` is a person; a host is the name it passed in `--context-host`. `local` adds the caller. A
+  person's `remote` always reverts and clears every holder. A host's `remote` removes only that host,
+  and reverts only when it had asked and nobody else still does. A value set outside gnosis (`jbcontext
+  config set …` by hand) has no holder, so no host reverts it. `--context-claim` is the plugin's one-time
+  migration of `air.jbcontext.appliedLocalInference` (remove once no older plugin is in use).
+
+| Plugin setting (Semantic Code Search) | Terminal | Result |
+|---|---|---|
+| Local | — | Local; holder `air-vscode-plugin`. Enabled later reverts it. |
+| Enabled (default) | `--context local` | Local; holder `terminal`. The plugin's start-up call leaves it alone. |
+| Local, then Enabled | `--context local` in between | Stays local (`terminal` still holds it); the ✓ note says so. |
+| Local | `--context remote` | Remote now. The plugin's own Local setting switches it back at its next start; the ✓ note says so. Choose Enabled there to keep remote. |
+| Enabled | (set with `jbcontext config set` directly) | Left alone (no holder). |
+| None (`air.jbcontext.enabled: false`) | any | Opt-out wins: `--context` errors with "turned off", the step is skipped. |
+
+**Index and daemon after a switch.** Under a local runtime jbcontext reads and builds a LOCAL index
+(`~/.jbcontext/local/…`), so a repository indexed remotely has nothing to search locally until it is
+indexed again. The watch daemon's code-search tracker (`codeintel/code_index.py`) records the runtime
+(read from `~/.jbcontext/config.json`, no spawn). When the runtime changes, every settled checkout is
+due again within one housekeeping pass, with no restart. While the switch was made through gnosis
+(`holders` non-empty), a scope's MAIN checkout with no index gets ONE full `jbcontext index` (bounded at
+15 min) instead of the usual incremental-only refresh. Worktrees then extend it incrementally. A
+repository nobody watches is indexed by `jbcontext index` (or the plugin's auto-index). Agent sessions
+already running keep their old runtime until their jbcontext MCP server restarts; jbcontext prints that
+line and gnosis relays it.
+
+**Status.** `install --status` → `components.jbcontext.inference`: `{where: remote|local, inference,
+machine_runtime, supported, ready, missing, chosen_by, remedy}`. `ready` comes from `inference install
+--runtime R` WITHOUT `--yes` and with stdin detached (jbcontext refuses to download then; 24 ms; `CI`
+removed from its environment). `remedy.code` `local-inference-not-ready` (models missing; command
+`gnosis install --context local`) or `local-inference-unsupported` (local chosen, jbcontext too old;
+`gnosis install --only jbcontext --update`) become `status report` issues of the same codes.
+
+**Failures** (✗ line `context: <message> [<code>]`): `jbcontext-too-old` (no `inference` verb or
+`runtime.inference` key), `no-disk-space`, `download-failed` (names jbcontext's last line, "re-run to
+resume"), `set-failed`, `code-search-disabled`, `jbcontext-unavailable`.
+
+**Opt-out relation.** `gnosis config set-jbcontext off` turns code search off altogether and wins:
+`--context` is refused until it is back on. It never changes `runtime.inference`, and turning it back on
+finds the runtime as it was.
 
 ## `gnosis logout`
 
